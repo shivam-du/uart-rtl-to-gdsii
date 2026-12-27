@@ -1,136 +1,74 @@
-`timescale 1ns / 1ps
-
-/********************************************************************
-Module Name : uart_rx
-
-Description :
-UART Receiver module. Receives serial UART data and reconstructs
-the original 8-bit parallel data.
-
-Author : Shivam Chaurasiya
-
-Project :
-UART ASIC IP
-
-Version : 1.0
-
-********************************************************************/
-
+`timescale 1ns/1ps
+// UART receiver by Shivam Chaurasiya. CLKS_PER_BIT >= 4, DATA_WIDTH >= 1.
+// Qualify the start at half a bit, then sample at one-bit intervals.
 module uart_rx #(
-    parameter integer DATA_WIDTH = 8
+    parameter integer DATA_WIDTH = 8,
+    parameter integer CLKS_PER_BIT = 5208
 )(
-    input  wire                   clk,
-    input  wire                   rst,
-    input  wire                   baud_tick,
-    input  wire                   rx,
-
-    output reg [DATA_WIDTH-1:0]   rx_data,
-    output reg                    rx_done
+    input wire clk, rst, rx,
+    output reg [DATA_WIDTH-1:0] rx_data,
+    output reg rx_done
 );
-
-    localparam [1:0]
-        IDLE  = 2'b00,
-        START = 2'b01,
-        DATA  = 2'b10,
-        STOP  = 2'b11;
-
-    reg [1:0] current_state;
-    reg [DATA_WIDTH-1:0] shift_reg;
-    reg [$clog2(DATA_WIDTH)-1:0] bit_count;
+    localparam IDLE = 2'd0, START = 2'd1, DATA = 2'd2, STOP = 2'd3;
+    localparam integer CW = $clog2(CLKS_PER_BIT);
+    localparam integer BW = (DATA_WIDTH > 1) ? $clog2(DATA_WIDTH) : 1;
+    (* ASYNC_REG = "TRUE" *) reg rx_meta, rx_sync;
+    reg [1:0] state;
+    reg [CW-1:0] timer;
+    reg [BW-1:0] index;
+    reg [DATA_WIDTH-1:0] buffer;
 
     always @(posedge clk) begin
-
         if (rst) begin
-
-            current_state <= IDLE;
-            shift_reg     <= {DATA_WIDTH{1'b0}};
-            bit_count     <= 0;
-            rx_data       <= {DATA_WIDTH{1'b0}};
-            rx_done       <= 1'b0;
-
+            rx_meta <= 1;
+            rx_sync <= 1;
+        end else begin
+            rx_meta <= rx;
+            rx_sync <= rx_meta;
         end
-
-        else begin
-
-            case (current_state)
-
-                IDLE: begin
-
-                    rx_done <= 1'b0;
-
-                    if (rx == 1'b0) begin
-                        bit_count     <= 0;
-                        current_state <= START;
-                    end
-
-                end
-
-                START: begin
-
-                    rx_done <= 1'b0;
-
-                    if (baud_tick) begin
-
-                        if (rx == 1'b0)
-                            current_state <= DATA;
-                        else
-                            current_state <= IDLE;
-
-                    end
-
-                end
-
-                DATA: begin
-
-                    rx_done <= 1'b0;
-
-                    if (baud_tick) begin
-
-                        shift_reg <= {rx, shift_reg[DATA_WIDTH-1:1]};
-
-                        if (bit_count == DATA_WIDTH-1) begin
-                            bit_count     <= 0;
-                            current_state <= STOP;
-                        end
-                        else begin
-                            bit_count <= bit_count + 1;
-                        end
-
-                    end
-
-                end
-
-                STOP: begin
-
-                    rx_done <= 1'b0;
-
-                    if (baud_tick) begin
-
-                        if (rx == 1'b1) begin
-                            rx_data <= shift_reg;
-                            rx_done <= 1'b1;
-                        end
-
-                        bit_count     <= 0;
-                        current_state <= IDLE;
-
-                    end
-
-                end
-
-                default: begin
-
-                    current_state <= IDLE;
-                    shift_reg     <= {DATA_WIDTH{1'b0}};
-                    bit_count     <= 0;
-                    rx_done       <= 1'b0;
-
-                end
-
-            endcase
-
-        end
-
     end
 
+    always @(posedge clk) begin
+        if (rst) begin
+            state <= IDLE;
+            timer <= 0;
+            index <= 0;
+            buffer <= 0;
+            rx_data <= 0;
+            rx_done <= 0;
+        end else begin
+            rx_done <= 0;
+            if (state == IDLE) begin
+                if (!rx_sync) begin
+                    timer <= CLKS_PER_BIT / 2 - 1;
+                    state <= START;
+                end
+            end else if (timer != 0) begin
+                timer <= timer - 1'b1;
+            end else begin
+                timer <= CLKS_PER_BIT - 1;
+                case (state)
+                    START: begin
+                        index <= 0;
+                        state <= rx_sync ? IDLE : DATA;
+                    end
+                    DATA: begin
+                        buffer[index] <= rx_sync;
+                        if (index == DATA_WIDTH - 1)
+                            state <= STOP;
+                        else
+                            index <= index + 1'b1;
+                    end
+                    STOP: begin
+                        if (rx_sync) begin
+                            rx_data <= buffer;
+                            rx_done <= 1;
+                        end
+                        state <= IDLE;
+                    end
+                    default: state <= IDLE;
+                endcase
+            end
+        end
+    end
 endmodule
