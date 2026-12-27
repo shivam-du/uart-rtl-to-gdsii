@@ -75,13 +75,13 @@ module uart_top #(
 
     uart_rx #(
 
-        .DATA_WIDTH(DATA_WIDTH)
+        .DATA_WIDTH(DATA_WIDTH),
+        .CLKS_PER_BIT(CLK_FREQ / BAUD_RATE)
 
     ) receiver (
 
         .clk(clk),
         .rst(rst),
-        .baud_tick(baud_tick),
 
         .rx(rx),
 
